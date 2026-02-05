@@ -1,16 +1,8 @@
 import os
-import base64
 import pandas as pd
-import requests
 import streamlit as st
 from openai import OpenAI
 import plotly.express as px
-from fpdf import FPDF
-import urllib.request
-import matplotlib.pyplot as plt
-import numpy as np
-from io import BytesIO
-import matplotlib.font_manager as fm
 
 # 1. 초기 설정 및 환경변수
 # Streamlit Cloud 배포용: secrets에서 API 키 가져오기
@@ -104,163 +96,13 @@ if "answers" not in st.session_state: st.session_state.answers = {}
 if "show_analysis" not in st.session_state: st.session_state.show_analysis = False
 if "ai_report" not in st.session_state: st.session_state.ai_report = ""
 
-# ==========================================
-# [기능] 한글 폰트 및 그래프 설정
-# ==========================================
-def ensure_korean_font():
-    if not os.path.exists("assets"):
-        os.makedirs("assets")
-    font_path = "assets/NanumGothic.ttf"
-    if not os.path.exists(font_path):
-        url = "https://github.com/google/fonts/raw/main/ofl/nanumgothic/NanumGothic-Regular.ttf"
-        try:
-            urllib.request.urlretrieve(url, font_path)
-        except Exception as e:
-            st.error(f"폰트 다운로드 실패: {e}")
-    return font_path
+# 세션 상태 초기화
+if "step" not in st.session_state: st.session_state.step = 0
+if "answers" not in st.session_state: st.session_state.answers = {}
+if "show_analysis" not in st.session_state: st.session_state.show_analysis = False
+if "ai_report" not in st.session_state: st.session_state.ai_report = ""
 
-def create_radar_chart_image(avg_scores):
-    font_path = ensure_korean_font()
-    font_prop = fm.FontProperties(fname=font_path, size=12)
-    
-    categories = list(avg_scores.keys())
-    values = list(avg_scores.values())
-    
-    if not categories:
-        return BytesIO()
-
-    N = len(categories)
-    angles = [n / float(N) * 2 * np.pi for n in range(N)]
-    values += values[:1]
-    angles += angles[:1]
-    
-    fig, ax = plt.subplots(figsize=(6, 6), subplot_kw=dict(polar=True))
-    
-    ax.set_theta_offset(np.pi / 2)
-    ax.set_theta_direction(-1)
-    
-    plt.xticks(angles[:-1], categories, fontproperties=font_prop, color='#051161')
-    ax.tick_params(axis='x', pad=15)
-    
-    ax.set_rlabel_position(0)
-    plt.yticks([1, 2, 3, 4, 5], ["1", "2", "3", "4", "5"], color="grey", size=8)
-    plt.ylim(0, 5)
-    
-    ax.plot(angles, values, linewidth=2, linestyle='solid', color='#051161')
-    ax.fill(angles, values, '#051161', alpha=0.1)
-    
-    buf = BytesIO()
-    plt.savefig(buf, format='png', bbox_inches='tight', transparent=True, dpi=100)
-    buf.seek(0)
-    plt.close(fig)
-    return buf
-
-# ==========================================
-# [클래스] 디자인 PDF 생성기
-# ==========================================
-class DesignedPDF(FPDF):
-    def header(self):
-        font_path = ensure_korean_font()
-        if os.path.exists(font_path):
-            self.add_font("Nanum", "", font_path, uni=True)
-            self.add_font("NanumB", "B", font_path, uni=True)
-        
-        self.set_fill_color(5, 17, 97) # #051161
-        self.rect(0, 0, 210, 40, 'F')
-        
-        self.set_font("NanumB", "B", 24)
-        self.set_text_color(255, 255, 255)
-        self.cell(0, 25, "GCL 해외 수출 역량 진단 보고서", ln=True, align="C")
-        
-        self.set_font("Nanum", "", 12)
-        self.cell(0, 0, "Global Competitiveness Level Assessment Report", ln=True, align="C")
-        self.ln(20)
-
-    def footer(self):
-        self.set_y(-25)
-        self.set_draw_color(200, 200, 200)
-        self.line(10, self.get_y(), 200, self.get_y())
-        self.ln(3)
-
-        self.set_font("Nanum", "", 8)
-        self.set_text_color(100, 100, 100)
-        
-        self.cell(0, 5, "Global E-commerce SEO & Marketing Solution", ln=True, align="C")
-        self.cell(0, 5, "Developed by Seyeon Global Connect", ln=True, align="C")
-        
-        self.set_text_color(150, 150, 150)
-        self.cell(0, 5, f'Page {self.page_no()}', 0, 0, 'C')
-
-def create_pdf(report_text, avg_scores, grade_label):
-    pdf = DesignedPDF()
-    pdf.add_page()
-    
-    font_path = ensure_korean_font()
-    pdf.add_font("Nanum", "", font_path, uni=True)
-    pdf.add_font("NanumB", "B", font_path, uni=True)
-
-    # 1. 종합 진단 결과
-    pdf.set_font("NanumB", "B", 16)
-    pdf.set_text_color(5, 17, 97)
-    pdf.cell(0, 10, "1. 종합 진단 결과", ln=True)
-    pdf.line(10, 55, 200, 55)
-    pdf.ln(5)
-
-    chart_buf = create_radar_chart_image(avg_scores)
-    with open("temp_chart.png", "wb") as f:
-        f.write(chart_buf.getbuffer())
-    
-    pdf.image("temp_chart.png", x=15, y=60, w=90)
-    
-    pdf.set_xy(110, 65)
-    pdf.set_font("NanumB", "B", 12)
-    pdf.set_fill_color(240, 240, 245)
-    pdf.cell(80, 10, "  진단 항목별 점수", ln=True, fill=True)
-    
-    pdf.set_font("Nanum", "", 11)
-    pdf.set_text_color(0)
-    y_pos = 75
-    for cat, score in avg_scores.items():
-        pdf.set_xy(110, y_pos)
-        pdf.cell(50, 10, f"  {cat}")
-        pdf.set_font("NanumB", "B", 11)
-        pdf.cell(30, 10, f"{score:.1f} / 5.0", align="R")
-        pdf.line(110, y_pos+10, 190, y_pos+10)
-        pdf.set_font("Nanum", "", 11)
-        y_pos += 10
-        
-    total_avg = sum(avg_scores.values()) / len(avg_scores) if avg_scores else 0
-    
-    pdf.set_xy(110, y_pos + 5)
-    pdf.set_fill_color(230, 240, 255) 
-    pdf.set_font("NanumB", "B", 12)
-    pdf.cell(80, 10, f"  종합 점수: {total_avg*20:.1f}점 / 100점", ln=True, fill=True, align="C")
-    
-    pdf.set_xy(110, y_pos + 15)
-    pdf.set_fill_color(255, 248, 225)
-    pdf.set_font("NanumB", "B", 12)
-    clean_grade = grade_label.replace("🏆", "").replace("🚀", "").replace("🌱", "").replace("🥚", "").strip()
-    pdf.cell(80, 10, f"  진단 등급: {clean_grade}", ln=True, fill=True, align="C")
-
-    # 2. AI 분석
-    pdf.ln(50)
-    if pdf.get_y() < 170:
-        pdf.set_y(170)
-        
-    pdf.set_font("NanumB", "B", 16)
-    pdf.set_text_color(5, 17, 97)
-    pdf.cell(0, 10, "2. AI 맞춤형 마케팅 전략", ln=True)
-    pdf.line(10, pdf.get_y(), 200, pdf.get_y())
-    pdf.ln(10)
-
-    pdf.set_font("Nanum", "", 11)
-    pdf.set_text_color(0)
-    pdf.multi_cell(0, 8, txt=report_text)
-    
-    # PDF를 바이트로 반환
-    return pdf.output()
-
-# 2. 질문 리스트 (15개)
+# 질문 리스트 (15개)
 questions = [
     {"cat": "전략/리더쉽", "q": "경영진의 해외 수출 확대 의지가 강력합니까?", "opts": ["매우 높음", "높음", "보통", "낮음", "전혀 없음"]},
     {"cat": "전략/리더쉽", "q": "해외 진출을 위한 예산 및 인력 투자가 이루어지고 있습니까?", "opts": ["매우 적극적 투자", "적극적 투자", "보통", "소극적", "투자 없음"]},
@@ -374,8 +216,9 @@ with tab1:
         col_res1, col_res2 = st.columns([4, 6])
         
         with col_res1:
+            st.subheader("📊 종합 GCL 지수")
             st.metric(
-                "종합 GCL 지수", 
+                "", 
                 f"{total_score_100:.1f}점 / 100점", 
                 delta=grade_label,
                 delta_color=delta_color_type
@@ -416,32 +259,13 @@ with tab1:
 
         st.markdown('</div>', unsafe_allow_html=True)
         
-        col_btn1, col_btn2 = st.columns(2)
-        with col_btn1:
+        # 진단 다시하기 버튼을 중앙에 배치
+        col_center1, col_center2, col_center3 = st.columns([1, 2, 1])
+        with col_center2:
             if st.button("🔄 진단 다시하기", use_container_width=True):
                 for key in list(st.session_state.keys()): del st.session_state[key]
                 st.rerun()
-        with col_btn2:
-            try:
-                if st.session_state.ai_report:
-                    # 1. create_pdf 함수는 생성된 PDF의 '바이트 데이터'를 반환합니다.
-                    pdf_bytes = create_pdf(
-                        st.session_state.ai_report, 
-                        avg_scores, 
-                        grade_label
-                    )
-                    
-                    # 2. 반환받은 pdf_bytes를 데이터로 직접 넣습니다.
-                    st.download_button(
-                        label="📄 리포트 PDF 다운로드", 
-                        data=pdf_bytes, 
-                        file_name="GCL_Report.pdf", 
-                        mime="application/pdf", 
-                        use_container_width=True
-                    )
-            except Exception as e:
-                # 구체적인 에러 확인을 위해 로그 출력
-                st.error(f"PDF 생성 중 오류가 발생했습니다: {e}")
+
 
 with tab2:
     if not st.session_state.show_analysis:
