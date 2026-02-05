@@ -4,7 +4,6 @@ import pandas as pd
 import requests
 import streamlit as st
 from openai import OpenAI
-from dotenv import load_dotenv
 import plotly.express as px
 from fpdf import FPDF
 import urllib.request
@@ -14,8 +13,8 @@ from io import BytesIO
 import matplotlib.font_manager as fm
 
 # 1. 초기 설정 및 환경변수
-load_dotenv()
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+# Streamlit Cloud 배포용: secrets에서 API 키 가져오기
+OPENAI_API_KEY = st.secrets.get("OPENAI_API_KEY", "").strip() if hasattr(st, 'secrets') else os.getenv("OPENAI_API_KEY", "").strip()
 client = OpenAI(api_key=OPENAI_API_KEY) if OPENAI_API_KEY else None
 
 # 페이지 설정
@@ -258,8 +257,8 @@ def create_pdf(report_text, avg_scores, grade_label):
     pdf.set_text_color(0)
     pdf.multi_cell(0, 8, txt=report_text)
     
-# latin-1 인코딩 오류를 방지하기 위해 bytes로 안전하게 출력
-    return pdf.output(dest='S').encode('latin-1', errors='replace')
+    # PDF를 바이트로 반환
+    return pdf.output()
 
 # 2. 질문 리스트 (15개)
 questions = [
@@ -496,4 +495,3 @@ st.markdown("""
     <p>Developed by Seyeon Global Connect</p>
 </div>
 """, unsafe_allow_html=True)
-
